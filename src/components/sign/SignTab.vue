@@ -1,12 +1,23 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { Printer } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { PAGESIZE } from '@/constants'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { useAppStore } from '@/store'
+import { generateTableSignsTool } from '@/tools/registry'
+import type { FontKey, SignMode, SignSubtitleSource } from '@/types'
 import { applySquash, buildSignHTML } from '@/utils/sign'
 import { clamp } from '@/utils/misc'
 import { setPageStyle } from '@/utils/page-style'
@@ -14,23 +25,54 @@ import { setPageStyle } from '@/utils/page-style'
 const store = useAppStore()
 const previewRef = ref<HTMLElement>()
 
+const SIGN_MODES: { value: SignMode; label: string }[] = [
+  { value: 'standard', label: '标准模版（190×178mm 方框，A4 居中）' },
+  { value: 'paper190', label: '190×178mm 台签纸（1 人/页，纸张即台签）' },
+  { value: 'qinchuan', label: '195×175mm 台签纸（1 人/页，定制尺寸）' },
+  { value: 'lianmengcun', label: '200×180mm 方框台签（A4 裁切对折）' },
+  { value: 'table200x120', label: '200×120mm 桌签（120mm 宽×200mm 高）' },
+  { value: 'seatcard', label: '座位签（A4 横向，1 行 5 列竖排）' },
+  { value: 'fold', label: '对折大台签（A4 纵向中线对折）' },
+  { value: 'strip', label: '紧凑小台签（裁切条，对折立放）' },
+]
+
+const SIGN_FONTS: { value: FontKey; label: string }[] = [
+  { value: 'xinwei', label: '华文新魏' },
+  { value: 'fzqiu', label: '曾柏求新魏碑简体' },
+  { value: 'stkai', label: '华文楷体' },
+  { value: 'hei', label: '黑体' },
+  { value: 'song', label: '宋体' },
+  { value: 'kai', label: '楷体' },
+  { value: 'custom', label: '自定义字体…' },
+]
+
+const SUBTITLE_SOURCES: { value: SignSubtitleSource; label: string }[] = [
+  { value: 'title_or_dept', label: '部门 / 展示头衔' },
+  { value: 'department', label: '仅部门 / 单位' },
+  { value: 'rank', label: '职级名称' },
+]
+
 const selected = computed(() => store.people.filter(p => !store.sign.excluded.includes(p.id)))
 
 const previewHTML = computed(() => {
-  if (!store.people.length) return '<p class="p-5 text-[13px] text-muted-foreground">请先在「名单」页导入人员。</p>'
-  if (!selected.value.length) return '<p class="p-5 text-[13px] text-muted-foreground">未勾选任何打印人员，请在上方「打印人员」中勾选。</p>'
-  return `<div class="preview-scale">${buildSignHTML(store.sign, store.people)}</div>`
+  if (!store.people.length) return '<p class="p-5 text-[13px] text-muted-foreground">请先在「名单与职级」页导入人员。</p>'
+  if (!selected.value.length) return '<p class="p-5 text-[13px] text-muted-foreground">未勾选任何打印人员，请在上方勾选。</p>'
+  return `<div class="preview-scale">${buildSignHTML(store.sign, store.people, store.ranks)}</div>`
 })
 
-/* 渲染后按容器可用宽重测并 scaleX 压缩（需要真实布局，故在 nextTick + 可见时执行） */
 async function refreshMeasure() {
   await nextTick()
   const holder = previewRef.value
-  if (!holder || !holder.offsetWidth) return   // 隐藏时 offsetWidth=0，跳过（tab 切换可见后会重测）
+  if (!holder || !holder.offsetWidth) return
   const sc = holder.firstElementChild as HTMLElement | null
   if (sc?.classList.contains('preview-scale')) {
-    if (store.sign.mode === 'seatcard') { sc.style.width = '297mm'; sc.style.height = '210mm'; sc.style.transform = 'scale(.22)' }
-    else sc.removeAttribute('style')
+    if (store.sign.mode === 'seatcard') {
+      sc.style.width = '297mm'
+      sc.style.height = '210mm'
+      sc.style.transform = 'scale(.22)'
+    } else {
+      sc.removeAttribute('style')
+    }
   }
   applySquash(holder)
 }
@@ -39,33 +81,55 @@ watch(previewHTML, refreshMeasure)
 watch(() => store.activeTab, t => { if (t === 'sign') nextTick(() => requestAnimationFrame(refreshMeasure)) })
 onMounted(() => {
   refreshMeasure()
-  document.fonts.ready.then(refreshMeasure)   // 字体就绪后首测可能不准，重测一次
+  document.fonts.ready.then(refreshMeasure)
 })
 
-/* ---- 设置变更（全部即时保存 + 刷新预览） ---- */
 function commitSetting() {
   store.sign.perPage = clamp(+store.sign.perPage || 4, 2, 8)
   store.sign.size = clamp(+store.sign.size || 0, 0, 400)
   store.save()
 }
 
-/* ---- 打印人员勾选 ---- */
-function togglePerson(pid: string, checked: boolean) {
-  if (checked) store.sign.excluded = store.sign.excluded.filter(x => x !== pid)
+function onModeChange(v: unknown) {
+  if (!v) return
+  store.sign.mode = String(v) as SignMode
+  commitSetting()
+}
+
+function onFontChange(v: unknown) {
+  if (!v) return
+  store.sign.font = String(v) as FontKey
+  commitSetting()
+}
+
+function onSubtitleSourceChange(v: unknown) {
+  if (!v) return
+  store.sign.subtitleSource = String(v) as SignSubtitleSource
+  commitSetting()
+}
+
+function togglePerson(pid: string, checked: boolean | 'indeterminate') {
+  const on = checked === true
+  if (on) store.sign.excluded = store.sign.excluded.filter(x => x !== pid)
   else if (!store.sign.excluded.includes(pid)) store.sign.excluded.push(pid)
   store.save()
 }
 
 function printSigns() {
-  if (!store.people.length) { toast.warning('名单为空'); return }
-  if (!selected.value.length) { toast.warning('未勾选打印人员'); return }
+  const res = generateTableSignsTool.execute({
+    config: store.sign,
+    people: store.people,
+    ranks: store.ranks,
+  })
+  if (!res.ok || !res.data) {
+    toast.warning(res.error || '无法生成台签')
+    return
+  }
   const pa = document.getElementById('print-area')!
-  pa.innerHTML = buildSignHTML(store.sign, store.people)
+  pa.innerHTML = res.data.html
   applySquash(pa)
-  setPageStyle(PAGESIZE[store.sign.mode]
-    ? `@page{size:${PAGESIZE[store.sign.mode]};margin:0}`   // 台签纸/座位签模版直接装对应纸
-    : '@page{size:A4 portrait;margin:0}')
-  document.body.classList.remove('print-seat')
+  setPageStyle(res.data.pageCssRule)
+  document.body.classList.remove('print-seat', 'print-checkin')
   document.body.classList.add('print-sign')
   window.print()
 }
@@ -74,104 +138,162 @@ function printSigns() {
 <template>
   <div class="flex flex-col gap-4">
     <Card>
-      <CardHeader class="pb-3"><CardTitle class="text-base">台签设置</CardTitle></CardHeader>
-      <CardContent class="space-y-3">
+      <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-3">
+        <CardTitle class="text-base font-semibold">台签样式与排版</CardTitle>
+        <Button id="btn-print-sign" size="sm" @click="printSigns">
+          <Printer class="size-3.5" />
+          <span>打印台签（{{ selected.length }} 人）</span>
+        </Button>
+      </CardHeader>
+      <CardContent class="space-y-4">
         <div class="flex flex-wrap items-center gap-x-4 gap-y-3 text-[13px]">
-          <Label class="flex items-center gap-1.5">样式
-            <select id="sign-mode" v-model="store.sign.mode" class="h-8 rounded-md border border-input bg-background px-2"
-              @change="commitSetting">
-              <option value="standard">标准模版（190×178mm 方框，上下布局）</option>
-              <option value="paper190">190×178mm 台签纸（1 人 / 页，纸张即台签）</option>
-              <option value="qinchuan">琴川 195×175mm 台签纸（1 人 / 页，纸张即台签）</option>
-              <option value="lianmengcun">联盟村 200×180mm 台签（A4 打印，1 人 / 页，裁方框）</option>
-              <option value="table200x120">200×120 桌签（1 人 / 页，120mm 宽×200mm 高）</option>
-              <option value="seatcard">座位签（A4 横向，1 行 5 列，名字竖排）</option>
-              <option value="fold">对折大台签（1 人 / 页，A4 纵向对折）</option>
-              <option value="strip">紧凑小台签（裁切条，对折立放）</option>
-            </select>
-          </Label>
-          <Label v-show="store.sign.mode === 'strip'" class="flex items-center gap-1.5">每页条数
-            <Input id="sign-perpage" type="number" min="2" max="8" v-model.number="store.sign.perPage"
-              class="h-8 w-[60px]" @change="commitSetting" />
-          </Label>
-          <Label class="flex items-center gap-1.5">字体
-            <select id="sign-font" v-model="store.sign.font" class="h-8 rounded-md border border-input bg-background px-2"
-              @change="commitSetting">
-              <option value="xinwei">华文新魏</option>
-              <option value="fzqiu">曾柏求新魏碑简体</option>
-              <option value="stkai">华文楷体</option>
-              <option value="hei">黑体</option>
-              <option value="song">宋体</option>
-              <option value="kai">楷体</option>
-              <option value="custom">自定义字体…</option>
-            </select>
-          </Label>
-          <Label v-show="store.sign.font === 'custom'" class="flex items-center gap-1.5">字体名
-            <Input id="sign-customfont" type="text" v-model="store.sign.customFont" placeholder="如 楷体、LXGW WenKai"
-              class="h-8 w-[150px]" @input="commitSetting" />
-          </Label>
-          <Label class="flex items-center gap-1.5">字号(pt)
-            <Input id="sign-size" type="number" min="0" max="400" v-model.number="store.sign.size" class="h-8 w-[70px]"
-              @change="commitSetting" />
-          </Label>
-          <Label class="flex items-center gap-1 font-normal">
-            <input type="checkbox" v-model="store.sign.showTitle" class="size-4 accent-zinc-900" @change="commitSetting">
-            名字上方显示职务小字
-          </Label>
-          <Label class="flex items-center gap-1 font-normal">
-            <input type="checkbox" v-model="store.sign.bold" class="size-4 accent-zinc-900" @change="commitSetting">
-            加粗
-          </Label>
+          <div class="flex items-center gap-2">
+            <Label for="sign-mode" class="shrink-0">模版</Label>
+            <Select :model-value="store.sign.mode" @update:model-value="onModeChange">
+              <SelectTrigger id="sign-mode" aria-label="选择台签模版" class="h-8 w-[290px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="m in SIGN_MODES" :key="m.value" :value="m.value">{{ m.label }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div v-show="store.sign.mode === 'strip'" class="flex items-center gap-2">
+            <Label for="sign-perpage" class="shrink-0">每页条数</Label>
+            <Input
+              id="sign-perpage"
+              type="number"
+              min="2"
+              max="8"
+              v-model.number="store.sign.perPage"
+              class="h-8 w-[64px] tabular-nums"
+              @change="commitSetting"
+            />
+          </div>
+
+          <div class="flex items-center gap-2">
+            <Label for="sign-font" class="shrink-0">字体</Label>
+            <Select :model-value="store.sign.font" @update:model-value="onFontChange">
+              <SelectTrigger id="sign-font" aria-label="选择台签字体" class="h-8 w-[155px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="f in SIGN_FONTS" :key="f.value" :value="f.value">{{ f.label }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div v-show="store.sign.font === 'custom'" class="flex items-center gap-2">
+            <Label for="sign-customfont" class="shrink-0">字体名</Label>
+            <Input
+              id="sign-customfont"
+              type="text"
+              v-model="store.sign.customFont"
+              placeholder="如 楷体、方正小标宋"
+              class="h-8 w-[150px]"
+              @input="commitSetting"
+            />
+          </div>
+
+          <div class="flex items-center gap-2">
+            <Label for="sign-size" class="shrink-0">字号 (pt)</Label>
+            <Input
+              id="sign-size"
+              type="number"
+              min="0"
+              max="400"
+              v-model.number="store.sign.size"
+              class="h-8 w-[72px] tabular-nums"
+              @change="commitSetting"
+            />
+          </div>
+
+          <div class="flex items-center gap-2">
+            <Switch
+              id="sign-show-title"
+              :model-value="store.sign.showTitle"
+              @update:model-value="v => { store.sign.showTitle = v; commitSetting() }"
+            />
+            <Label for="sign-show-title" class="cursor-pointer font-normal">姓名上方显示小字</Label>
+          </div>
+
+          <div v-show="store.sign.showTitle" class="flex items-center gap-2">
+            <Select :model-value="store.sign.subtitleSource || 'title_or_dept'" @update:model-value="onSubtitleSourceChange">
+              <SelectTrigger id="sign-subtitle-source" aria-label="小字内容来源" class="h-8 w-[140px] text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="s in SUBTITLE_SOURCES" :key="s.value" :value="s.value">{{ s.label }}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <Switch
+              id="sign-bold"
+              :model-value="store.sign.bold"
+              @update:model-value="v => { store.sign.bold = v; commitSetting() }"
+            />
+            <Label for="sign-bold" class="cursor-pointer font-normal">加粗</Label>
+          </div>
         </div>
-        <p class="text-[13px] leading-relaxed text-muted-foreground">
-          标准模版：内容限制在 190×178mm 方框内（A4 居中），上半倒转 + 下半正向（对折立放后两面均正向），默认华文新魏
-          <b>155 号</b>（所有名字字号统一，超宽自动横向压缩不换行），沿方框上下对折立放。字体可选华文新魏 / 曾柏求新魏碑简体（自托管，无需安装）/
-          黑体 / 宋体 / 楷体 / 华文楷体，或选「自定义字体…」输入本机已安装的任意字体名。<br>
-          对折大台签：A4 纵向打印后沿中线对折，立放于桌面，正反两面均可读。<b>190×178mm / 琴川195×175mm
-            台签纸</b>：打印机直接装对应尺寸的纸，页面即台签（打印对话框纸张选「默认/由打印机决定」）。<b>联盟村200×180mm
-            台签</b>：A4 打印后沿 200×180mm 方框裁剪，再对折立放（同标准模版用法）。<b>200×120
-              桌签</b>：装 120mm 宽×200mm 高桌签纸，1 列 4 行——1、4 行空白各 40mm，2、3 行名字行各 60mm，名字默认华文新魏
-          <b>96 号</b>居中，上倒下正（对折立放两面均正向）。<b>座位签</b>：A4 <b>横向</b>打印，每页 1 行 5
-          列、每列 5.5cm 宽（列间虚线，裁切后插座位牌卡座），名字<b>竖排</b>逐字居中（仅姓名、不带职务小字），字号按字数自动（≤4 字 130
-          号），页宽剩余约 2.2cm 空白。紧凑小台签：按虚线裁切后逐条对折。字号填 0 时按模版默认（标准 155pt / 200×120 桌签
-          96pt），也可手动指定。
+
+        <p class="text-xs leading-relaxed text-muted-foreground">
+          标准模版：190×178mm 方框（A4 居中），上倒下正对折立放，默认 155pt（字号填 0 即按模版默认，超宽自动横向压缩不换行）。专用台签纸模版打印时纸张请选择「默认 / 由打印机决定」；座位签为 A4 横向 5 列竖排裁切。
         </p>
       </CardContent>
     </Card>
 
-    <Card>
-      <CardHeader class="pb-3"><CardTitle class="text-base">打印人员</CardTitle></CardHeader>
-      <CardContent class="space-y-2">
-        <div class="flex items-center gap-2">
-          <Button variant="outline" size="sm" @click="store.sign.excluded = []; store.save()">全选</Button>
-          <Button variant="outline" size="sm" @click="store.sign.excluded = store.people.map(p => p.id); store.save()">全不选</Button>
-          <span class="text-[13px] text-muted-foreground">已选 {{ store.people.length - store.sign.excluded.length }}/{{ store.people.length }} 人</span>
-        </div>
-        <div id="sign-person-chips" class="flex flex-wrap gap-1.5">
-          <label v-for="p in store.people" :key="p.id" class="person-chip"
-            :class="{ on: !store.sign.excluded.includes(p.id) }">
-            <input type="checkbox" :data-pid="p.id" :checked="!store.sign.excluded.includes(p.id)"
-              @change="togglePerson(p.id, ($event.target as HTMLInputElement).checked)">
-            {{ p.name }}
-          </label>
-          <span v-if="!store.people.length" class="text-[13px] text-muted-foreground">名单为空</span>
-        </div>
-      </CardContent>
-    </Card>
-
-    <Card>
-      <CardHeader class="pb-3"><CardTitle class="text-base">首页预览</CardTitle></CardHeader>
-      <CardContent>
-        <div class="preview-wrap">
-          <div class="preview-holder">
-            <div id="sign-preview" ref="previewRef" v-html="previewHTML"></div>
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <Card>
+        <CardHeader class="flex flex-row items-center justify-between space-y-0 pb-3">
+          <div>
+            <CardTitle class="text-base font-semibold">打印人员范围</CardTitle>
+            <p class="mt-0.5 text-xs text-muted-foreground tabular-nums">
+              已选 {{ selected.length }} / {{ store.people.length }} 人（按礼宾次序输出）
+            </p>
           </div>
-        </div>
-      </CardContent>
-    </Card>
+          <div class="flex items-center gap-2">
+            <Button variant="outline" size="sm" @click="store.sign.excluded = []; store.save()">全选</Button>
+            <Button variant="outline" size="sm" @click="store.sign.excluded = store.people.map(p => p.id); store.save()">全不选</Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div id="sign-person-chips" class="flex flex-wrap gap-2">
+            <label
+              v-for="p in store.people"
+              :key="p.id"
+              class="inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-[13px] transition-colors"
+              :class="!store.sign.excluded.includes(p.id)
+                ? 'border-[var(--brand-border)] bg-[var(--brand-soft)] text-[var(--brand-text)] font-medium'
+                : 'border-border bg-muted/30 text-muted-foreground'"
+            >
+              <Checkbox
+                :data-pid="p.id"
+                :model-value="!store.sign.excluded.includes(p.id)"
+                @update:model-value="v => togglePerson(p.id, v)"
+              />
+              <span>{{ p.name }}</span>
+              <span v-if="p.rankCode" class="text-[11px] opacity-75">{{ p.rankCode }}</span>
+            </label>
+            <span v-if="!store.people.length" class="text-[13px] text-muted-foreground">名单为空，请先导入参会人员。</span>
+          </div>
+        </CardContent>
+      </Card>
 
-    <div>
-      <Button id="btn-print-sign" @click="printSigns">🖨 打印台签（已选人员）</Button>
+      <Card>
+        <CardHeader class="pb-3">
+          <CardTitle class="text-base font-semibold">首页实时预览</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div class="preview-wrap">
+            <div class="preview-holder bg-white">
+              <div id="sign-preview" ref="previewRef" v-html="previewHTML"></div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   </div>
 </template>

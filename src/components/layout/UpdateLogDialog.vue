@@ -23,7 +23,7 @@ watch(open, async v => {
 
 <template>
   <Dialog :open="open" @update:open="v => (open = v)">
-    <DialogContent class="max-w-2xl">
+    <DialogContent class="sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>更新记录</DialogTitle>
       </DialogHeader>

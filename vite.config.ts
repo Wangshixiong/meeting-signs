@@ -9,6 +9,10 @@ import { viteStaticCopy } from 'vite-plugin-static-copy'
 // 与 file:// 离线分发（拷走 dist 双击打开）下都能正常加载资源。
 export default defineConfig({
   base: './',
+  server: {
+    port: 3000,
+    host: '0.0.0.0',
+  },
   plugins: [
     vue(),
     tailwindcss(),

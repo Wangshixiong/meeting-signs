@@ -1,8 +1,8 @@
 import type { useAppStore } from './store'
 import { APP_VERSION, V } from './constants'
+import { invokeMeetingTool, listToolSchemas } from './tools/registry'
 
-/* Playwright 测试钩子：page.evaluate 里经 window.__MS__ 读写应用状态
-   （对应旧版的裸全局 state / save() / V.PXM 等） */
+/* 测试与智能体桥接钩子：保持 __MS__ 兼容，同时暴露标准 __MEETING_TOOLS__ 注册中心 */
 declare global {
   interface Window {
     __MS__?: {
@@ -10,9 +10,14 @@ declare global {
       V: typeof V
       APP_VERSION: string
     }
+    __MEETING_TOOLS__?: {
+      listToolSchemas: typeof listToolSchemas
+      invokeMeetingTool: typeof invokeMeetingTool
+    }
   }
 }
 
 export function installTestHook(store: ReturnType<typeof useAppStore>) {
   window.__MS__ = { store, V, APP_VERSION }
+  window.__MEETING_TOOLS__ = { listToolSchemas, invokeMeetingTool }
 }
